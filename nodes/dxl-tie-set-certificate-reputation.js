@@ -45,6 +45,7 @@ module.exports = function (RED) {
     })
 
     if (this._client) {
+      var closed = false
       this._client.registerUserNode(this)
       var tieClient = new TieClient(this._client.dxlClient)
       this.on('input', function (msg) {
@@ -54,26 +55,38 @@ module.exports = function (RED) {
         var publicKeySha1 = NodeUtils.extractProperty(msg, 'publicKeySha1')
         var comment = NodeUtils.defaultIfEmpty(nodeConfig.comment,
           NodeUtils.extractProperty(msg, 'comment'))
-        if (sha1) {
-          tieClient.setCertificateReputation(
-            function (error) {
-              if (error) {
-                node.error(error.message, msg)
-              } else {
-                msg.payload = 'Succeeded'
-                node.send(msg)
-              }
-            },
-            trustLevel,
-            sha1,
-            publicKeySha1,
-            comment
-          )
-        } else {
+        if (NodeUtils.isEmpty(sha1)) {
           node.error('sha1 property was not specified', msg)
+        } else if (typeof trustLevel !== 'number' || isNaN(trustLevel)) {
+          node.error('trustLevel property was not specified or invalid', msg)
+        } else if (!node._client.connected) {
+          node.error('Unable to send request, not connected', msg)
+        } else {
+          try {
+            tieClient.setCertificateReputation(
+              function (error) {
+                if (closed) {
+                  return
+                }
+                if (error) {
+                  node.error(error.message || String(error), msg)
+                } else {
+                  msg.payload = 'Succeeded'
+                  node.send(msg)
+                }
+              },
+              trustLevel,
+              sha1,
+              publicKeySha1,
+              comment
+            )
+          } catch (err) {
+            node.error(err.message || String(err), msg)
+          }
         }
       })
       this.on('close', function (done) {
+        closed = true
         node._client.unregisterUserNode(node, done)
       })
       if (this._client.connected) {

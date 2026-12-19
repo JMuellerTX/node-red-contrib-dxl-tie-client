@@ -55,16 +55,46 @@ module.exports = function (RED) {
     })
 
     if (this._client) {
+      var closed = false
+      var registrations = []
+      var dxlClientAdapter = {
+        addEventCallback: function (topic, cb) {
+          var wrappedCb = function (event) {
+            if (closed) {
+              return
+            }
+            try {
+              cb(event)
+            } catch (e) {
+              node.error('Error converting event to ' + node._payloadType +
+                '. Error: ' + e.message + ', Payload: ' + event.payload,
+                {payload: event.payload})
+            }
+          }
+          registrations.push({topic: topic, cb: wrappedCb})
+          node._client.addEventCallback(topic, wrappedCb)
+        },
+        removeEventCallback: function (topic, cb) {
+          node._client.removeEventCallback(topic, cb)
+        }
+      }
       this._client.registerUserNode(this)
-      var tieClient = new TieClient(this._client.dxlClient)
+      var tieClient = new TieClient(dxlClientAdapter)
       var callback = function (detectionObj) {
+        if (closed) {
+          return
+        }
         var msg = {payload: MessageUtils.objectToReturnType(detectionObj,
           node._payloadType)}
         node.send(msg)
       }
       tieClient.addFileDetectionCallback(callback)
       this.on('close', function (done) {
-        tieClient.removeFileDetectionCallback(callback)
+        closed = true
+        registrations.forEach(function (reg) {
+          node._client.removeEventCallback(reg.topic, reg.cb)
+        })
+        registrations.length = 0
         node._client.unregisterUserNode(node, done)
       })
       if (this._client.connected) {

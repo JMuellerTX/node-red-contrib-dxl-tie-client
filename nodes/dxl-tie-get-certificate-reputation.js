@@ -57,30 +57,47 @@ module.exports = function (RED) {
     })
 
     if (this._client) {
+      var closed = false
       this._client.registerUserNode(this)
       var tieClient = new TieClient(this._client.dxlClient)
       this.on('input', function (msg) {
         var sha1 = NodeUtils.extractProperty(msg, 'sha1')
         var publicKeySha1 = NodeUtils.extractProperty(msg, 'publicKeySha1')
-        if (sha1) {
-          tieClient.getCertificateReputation(
-            function (error, reputations) {
-              if (reputations) {
-                msg.payload = MessageUtils.objectToReturnType(reputations,
-                  node._returnType)
-                node.send(msg)
-              } else {
-                node.error(error.message, msg)
-              }
-            },
-            sha1,
-            publicKeySha1
-          )
-        } else {
+        if (NodeUtils.isEmpty(sha1)) {
           node.error('sha1 property was not specified', msg)
+        } else if (!node._client.connected) {
+          node.error('Unable to send request, not connected', msg)
+        } else {
+          try {
+            tieClient.getCertificateReputation(
+              function (error, reputations) {
+                if (closed) {
+                  return
+                }
+                if (reputations) {
+                  try {
+                    msg.payload = MessageUtils.objectToReturnType(reputations,
+                      node._returnType)
+                    node.send(msg)
+                  } catch (e) {
+                    node.error('Error converting response to ' +
+                      node._returnType + ': ' + e.message, msg)
+                  }
+                } else {
+                  node.error((error ? (error.message || String(error))
+                    : 'Unable to get certificate reputation'), msg)
+                }
+              },
+              sha1,
+              publicKeySha1
+            )
+          } catch (err) {
+            node.error(err.message || String(err), msg)
+          }
         }
       })
       this.on('close', function (done) {
+        closed = true
         node._client.unregisterUserNode(node, done)
       })
       if (this._client.connected) {

@@ -59,6 +59,7 @@ module.exports = function (RED) {
     })
 
     if (this._client) {
+      var closed = false
       this._client.registerUserNode(this)
       var tieClient = new TieClient(this._client.dxlClient)
       this.on('input', function (msg) {
@@ -66,26 +67,44 @@ module.exports = function (RED) {
         var publicKeySha1 = NodeUtils.extractProperty(msg, 'publicKeySha1')
         var queryLimit = NodeUtils.valueToNumber(nodeConfig.queryLimit,
           NodeUtils.extractProperty(msg, 'queryLimit'))
-        if (sha1) {
-          tieClient.getCertificateFirstReferences(
-            function (error, agents) {
-              if (agents) {
-                msg.payload = MessageUtils.objectToReturnType(agents,
-                  node._returnType)
-                node.send(msg)
-              } else {
-                node.error(error.message, msg)
-              }
-            },
-            sha1,
-            publicKeySha1,
-            queryLimit
-          )
-        } else {
+        if (NodeUtils.isEmpty(sha1)) {
           node.error('sha1 property was not specified', msg)
+        } else if (typeof queryLimit !== 'undefined' && isNaN(queryLimit)) {
+          node.error('Invalid queryLimit property', msg)
+        } else if (!node._client.connected) {
+          node.error('Unable to send request, not connected', msg)
+        } else {
+          try {
+            tieClient.getCertificateFirstReferences(
+              function (error, agents) {
+                if (closed) {
+                  return
+                }
+                if (agents) {
+                  try {
+                    msg.payload = MessageUtils.objectToReturnType(agents,
+                      node._returnType)
+                    node.send(msg)
+                  } catch (e) {
+                    node.error('Error converting response to ' +
+                      node._returnType + ': ' + e.message, msg)
+                  }
+                } else {
+                  node.error((error ? (error.message || String(error))
+                    : 'Unable to get certificate first references'), msg)
+                }
+              },
+              sha1,
+              publicKeySha1,
+              queryLimit
+            )
+          } catch (err) {
+            node.error(err.message || String(err), msg)
+          }
         }
       })
       this.on('close', function (done) {
+        closed = true
         node._client.unregisterUserNode(node, done)
       })
       if (this._client.connected) {
